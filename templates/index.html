@@ -1,52 +1,87 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Indian Note Recognition</title>
-<link href="{{ url_for('static', filename='css/bootstrap.min.css') }}" rel="stylesheet">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Currency Note Scanner</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background: linear-gradient(135deg, #2b5876, #4e4376); color: white; text-align: center; padding-top: 60px; font-family: Arial; }
+    .container { background-color: rgba(0,0,0,0.5); padding:30px; border-radius:20px; width:90%; max-width:500px; margin:auto; }
+    video,img { border-radius:10px; margin-top:15px; width:100%; max-height:300px; object-fit:contain; }
+    #prediction { font-size:1.4rem; font-weight:bold; margin-top:20px; color:#00ffcc; }
+  </style>
 </head>
-<body class="bg-light d-flex flex-column align-items-center justify-content-center vh-100">
+<body>
+  <div class="container">
+    <h2>💵 Currency Note Scanner</h2>
 
-    <div class="card shadow p-4" style="max-width: 400px; width: 100%;">
-        <h3 class="text-center mb-4 text-primary">Indian Note Recognition</h3>
+    <!-- Upload -->
+    <form action="/predict" method="post" enctype="multipart/form-data" class="mt-3">
+      <input type="file" name="file" class="form-control" required>
+      <button type="submit" class="btn btn-success mt-3">Upload & Predict</button>
+    </form>
 
-        <form action="/predict" method="post" enctype="multipart/form-data" class="text-center">
-            <div class="mb-3">
-                <input class="form-control" type="file" name="file" accept="image/*" required>
-            </div>
-            <button type="submit" class="btn btn-primary w-100">Predict</button>
-        </form>
+    {% if uploaded_image %}
+    <div class="mt-4"><img src="{{ uploaded_image }}" alt="Uploaded Image"></div>
+    {% endif %}
 
-        {% if validation_accuracy %}
-            <div class="alert alert-success text-center mt-3">
-                🔍 Validation Accuracy: {{ validation_accuracy }}
-            </div>
-        {% endif %}
+    {% if prediction_text %}
+    <div id="prediction">{{ prediction_text }}</div>
+    <script>
+      // Speak the prediction for upload
+      const msg = new SpeechSynthesisUtterance("{{ prediction_text }}");
+      window.speechSynthesis.speak(msg);
+    </script>
+    {% endif %}
 
-        {% if prediction_text %}
-            <div class="alert alert-info text-center mt-4">
-                {{ prediction_text }}
-            </div>
-        {% endif %}
+    <hr>
+    <h4>📷 Real-time Scanner</h4>
+    <button class="btn btn-primary" id="startBtn">Start Camera</button>
+    <video id="camera" autoplay playsinline></video>
+    <div id="livePrediction">Prediction: <span id="predValue">---</span></div>
+  </div>
 
-        {% if uploaded_image %}
-            <div class="text-center mt-3">
-                <h6>Uploaded Image:</h6>
-                <img src="{{ uploaded_image }}" alt="Note Image" class="img-fluid rounded shadow-sm" style="max-height: 200px;">
-            </div>
-        {% endif %}
+  <script>
+    const video = document.getElementById('camera');
+    const startBtn = document.getElementById('startBtn');
+    const predValue = document.getElementById('predValue');
+    let active = false;
+    let timer;
+    let lastPrediction = ""; // To prevent speaking repeatedly
 
-        {% if audio_file %}
-            <div class="text-center mt-3">
-                <audio controls autoplay>
-                    <source src="{{ audio_file }}" type="audio/mpeg">
-                    Your browser does not support the audio element.
-                </audio>
-            </div>
-        {% endif %}
-    </div>
-<script src="{{ url_for('static', filename='js/bootstrap.bundle.min.js') }}"></script>
+    async function startCamera() {
+      if (active) return;
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      video.srcObject = stream;
+      active = true;
+      timer = setInterval(captureAndSend, 1000); // 1 second interval
+    }
 
+    async function captureAndSend() {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      const dataURL = canvas.toDataURL('image/jpeg');
+      const res = await fetch('/predict_frame', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: dataURL })
+      });
+      const data = await res.json();
+      const text = `${data.prediction} (${(data.confidence*100).toFixed(1)}%)`;
+      predValue.textContent = text;
+
+      // Speak only if prediction changed
+      if(data.prediction !== lastPrediction && data.prediction !== "No note") {
+        lastPrediction = data.prediction;
+        const msg = new SpeechSynthesisUtterance(`Detected note: ${data.prediction}`);
+        window.speechSynthesis.speak(msg);
+      }
+    }
+
+    startBtn.addEventListener('click', startCamera);
+  </script>
 </body>
 </html>

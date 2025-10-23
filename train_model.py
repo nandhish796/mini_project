@@ -1,161 +1,71 @@
-import os
-os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'  # Disable oneDNN numerical differences
-os.environ['CUDA_VISIBLE_DEVICES'] = '-1'  # Force TensorFlow to use CPU only
-
-from PIL import Image
+# train_currency_model.py
 import tensorflow as tf
 from tensorflow.keras.preprocessing.image import ImageDataGenerator
-from tensorflow.keras.applications import EfficientNetB0
+from tensorflow.keras.applications import MobileNetV2
 from tensorflow.keras.models import Model
 from tensorflow.keras.layers import Dense, GlobalAveragePooling2D, Dropout
 from tensorflow.keras.optimizers import Adam
+import os
 
-# -------------------------------------------------
-# 🧭 Paths (Update these if needed)
-# -------------------------------------------------
-base_dir = "C:\\Indian-Currency-Recognition-System-master\\data"
+# 1️⃣ Paths
+base_dir = "C:/Users/DELL/Desktop/mini_project/mini_project/data"
 train_dir = os.path.join(base_dir, "train")
 val_dir = os.path.join(base_dir, "val")
-test_dir = os.path.join(base_dir, "test")
 
-# -------------------------------------------------
-# 🧼 Convert grayscale images to RGB
-# -------------------------------------------------
-def convert_images_to_rgb(base_dir):
-    print(f"\n🔄 Checking and converting grayscale images to RGB in: {base_dir}\n")
-    count = 0
-    for root, dirs, files in os.walk(base_dir):
-        for file in files:
-            if file.lower().endswith((".jpg", ".jpeg", ".png")):
-                path = os.path.join(root, file)
-                try:
-                    img = Image.open(path)
-                    if img.mode != "RGB":
-                        img = img.convert("RGB")
-                        img.save(path)
-                        count += 1
-                except Exception as e:
-                    print(f"⚠️ Could not process: {path} | Error: {e}")
-    if count > 0:
-        print(f"✅ Converted {count} images to RGB.\n")
-    else:
-        print("✅ All images already in RGB.\n")
-
-convert_images_to_rgb(train_dir)
-convert_images_to_rgb(val_dir)
-convert_images_to_rgb(test_dir)
-
-# -------------------------------------------------
-# 🖼️ Image and training settings
-# -------------------------------------------------
-IMG_SIZE = (224, 224)
-BATCH_SIZE = 32
-EPOCHS = 15
-
-# -------------------------------------------------
-# 🧩 Data Generators
-# -------------------------------------------------
+# 2️⃣ Image Data Generator with augmentation
 train_datagen = ImageDataGenerator(
-    rescale=1.0 / 255,
+    rescale=1./255,
     rotation_range=20,
     zoom_range=0.2,
-    shear_range=0.2,
-    horizontal_flip=True
+    horizontal_flip=True,
+    width_shift_range=0.1,
+    height_shift_range=0.1
 )
-val_test_datagen = ImageDataGenerator(rescale=1.0 / 255)
 
-train_gen = train_datagen.flow_from_directory(
+val_datagen = ImageDataGenerator(rescale=1./255)
+
+train_generator = train_datagen.flow_from_directory(
     train_dir,
-    target_size=IMG_SIZE,
-    batch_size=BATCH_SIZE,
-    class_mode='categorical',
-    color_mode='rgb'
+    target_size=(224, 224),
+    batch_size=32,
+    class_mode='categorical'
 )
 
-val_gen = val_test_datagen.flow_from_directory(
+val_generator = val_datagen.flow_from_directory(
     val_dir,
-    target_size=IMG_SIZE,
-    batch_size=BATCH_SIZE,
-    class_mode='categorical',
-    color_mode='rgb'
+    target_size=(224, 224),
+    batch_size=32,
+    class_mode='categorical'
 )
 
-test_gen = val_test_datagen.flow_from_directory(
-    test_dir,
-    target_size=IMG_SIZE,
-    batch_size=BATCH_SIZE,
-    class_mode='categorical',
-    color_mode='rgb',
-    shuffle=False  # Important for evaluation
-)
+# 3️⃣ Load pre-trained MobileNetV2 model
+base_model = MobileNetV2(weights='imagenet', include_top=False, input_shape=(224,224,3))
 
-# -------------------------------------------------
-# 🧠 Load EfficientNetB0 (Pretrained on ImageNet)
-# -------------------------------------------------
-print("\n🧠 Loading EfficientNetB0 with ImageNet weights...\n")
+# Freeze the convolutional base
+base_model.trainable = False
 
-try:
-    base_model = EfficientNetB0(
-        weights="C:\\Indian-Currency-Recognition-System-master\\efficientnetb0_notop.h5",
-        include_top=False,
-        input_shape=(224, 224, 3)
-    )
-    print("✅ Loaded ImageNet weights successfully.\n")
-except Exception as e:
-    print(f"⚠️ Could not load ImageNet weights. Using untrained model instead.\nError: {e}")
-    base_model = EfficientNetB0(
-        weights=None,
-        include_top=False,
-        input_shape=(224, 224, 3)
-    )
-
-# Freeze base model layers
-for layer in base_model.layers:
-    layer.trainable = False
-
-# -------------------------------------------------
-# 🔧 Custom Classification Layers
-# -------------------------------------------------
-x = GlobalAveragePooling2D()(base_model.output)
+# 4️⃣ Add custom layers
+x = base_model.output
+x = GlobalAveragePooling2D()(x)
+x = Dense(128, activation='relu')(x)
 x = Dropout(0.3)(x)
-x = Dense(256, activation="relu")(x)
-x = Dropout(0.3)(x)
-output = Dense(train_gen.num_classes, activation="softmax")(x)
+predictions = Dense(6, activation='softmax')(x)  # 6 classes
 
-model = Model(inputs=base_model.input, outputs=output)
+model = Model(inputs=base_model.input, outputs=predictions)
 
-# -------------------------------------------------
-# ⚙️ Compile Model
-# -------------------------------------------------
-model.compile(
-    optimizer=Adam(learning_rate=0.0001),
-    loss="categorical_crossentropy",
-    metrics=["accuracy"]
-)
+# 5️⃣ Compile the model
+model.compile(optimizer=Adam(learning_rate=0.0001),
+              loss='categorical_crossentropy',
+              metrics=['accuracy'])
 
-# -------------------------------------------------
-# 🏋️ Train Model
-# -------------------------------------------------
-print("\n🚀 Starting training EfficientNetB0 on CPU...\n")
+# 6️⃣ Train the model
 history = model.fit(
-    train_gen,
-    validation_data=val_gen,
-    epochs=EPOCHS
+    train_generator,
+    epochs=15,
+    validation_data=val_generator
 )
 
-# -------------------------------------------------
-# 🧪 Evaluate on Test Set
-# -------------------------------------------------
-print("\n📊 Evaluating model on test dataset...\n")
-test_loss, test_acc = model.evaluate(test_gen)
-print(f"\n✅ Test Accuracy: {test_acc * 100:.2f}%")
-print(f"✅ Test Loss: {test_loss:.4f}")
-
-# -------------------------------------------------
-# 💾 Save Trained Model
-# -------------------------------------------------
-os.makedirs("models", exist_ok=True)
-model.save("eff_trained_model.h5")
-
-print("\n✅ Training and testing completed successfully!")
-print("📁 Model saved as: models/eff_trained_model.h5")
+# 7️⃣ Save the trained model
+model.save("C:/Users/DELL/Desktop/mini_project/mini_project/trained_model.h5")
+print("Model saved successfully!")
+ 
